@@ -308,7 +308,9 @@ function localState(db, user) {
   const mine = db.friendships.filter((f) => f.requesterId === user.id || f.addresseeId === user.id);
   db.voice = db.voice.filter((v) => Date.now() - v.lastSeen < 30000);
   return {
-    me: { ...pubUser(db, user), email: user.email },
+    me: { ...pubUser(db, user), email: user.email,
+          nextUsernameChangeAt: user.usernameChangedAt
+            ? user.usernameChangedAt + 7 * 24 * 3600 * 1000 : null },
     friends: mine.filter((f) => f.status === 'accepted')
       .map((f) => pubUser(db, byId(f.requesterId === user.id ? f.addresseeId : f.requesterId))).filter(Boolean),
     pendingIncoming: mine.filter((f) => f.status === 'pending' && f.addresseeId === user.id)
@@ -344,7 +346,7 @@ async function api(path, options = {}) {
     if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) fail("Ce nom d'utilisateur est déjà pris.");
     if (db.users.some((u) => u.email === email)) fail('Cette adresse e-mail a déjà un compte.');
     const user = { id: newId(), email, displayName, username,
-                   passwordHash: await hashPw(String(body.password)), avatar: null, lastSeen: Date.now() };
+                   passwordHash: await hashPw(String(body.password)), avatar: null, usernameChangedAt: null, lastSeen: Date.now() };
     db.users.push(user);
     localStorage.setItem(SESSION_KEY, user.id);
     return done(localState(db, user));
@@ -370,6 +372,25 @@ async function api(path, options = {}) {
     if (body.displayName !== undefined) {
       if (!String(body.displayName).trim()) fail("Le nom d'affichage ne peut pas être vide.");
       user.displayName = String(body.displayName).trim().slice(0, 64);
+    }
+    if (body.username !== undefined) {
+      const username = String(body.username).trim();
+      if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(username)) fail("Nom d'utilisateur : 2 à 32 caractères (lettres, chiffres, _ . -).");
+      if (username.toLowerCase() !== user.username.toLowerCase()) {
+        if (db.users.some((u) => u.id !== user.id &&
+            u.username.toLowerCase() === username.toLowerCase())) {
+          fail("Ce nom d'utilisateur est déjà pris.");
+        }
+        const nextChange = user.usernameChangedAt
+          ? user.usernameChangedAt + 7 * 24 * 3600 * 1000 : 0;
+        if (Date.now() < nextChange) {
+          fail(`Tu pourras changer de nom d'utilisateur à partir du ${new Date(nextChange).toLocaleDateString('fr-FR')} (une fois par semaine).`);
+        }
+        user.username = username;
+        user.usernameChangedAt = Date.now();
+      } else {
+        user.username = username;
+      }
     }
     if (body.avatar !== undefined) user.avatar = body.avatar;
     return done(localState(db, user));
@@ -914,6 +935,14 @@ function openSettingsModal() {
       </div>
       <label for="settings-display">Nom d'affichage</label>
       <input id="settings-display" value="${esc(me.displayName)}">
+      <label for="settings-username">Nom d'utilisateur</label>
+      <input id="settings-username" value="${esc(me.username)}"
+        ${me.nextUsernameChangeAt && me.nextUsernameChangeAt > Date.now() ? 'disabled' : ''}>
+      <p style="color:#949ba4;font-size:13px;margin-top:6px">
+        ${me.nextUsernameChangeAt && me.nextUsernameChangeAt > Date.now()
+          ? `Tu pourras le changer à partir du ${new Date(me.nextUsernameChangeAt).toLocaleDateString('fr-FR')} (une fois par semaine).`
+          : "Unique pour chaque utilisateur, majuscules ou pas. Modifiable une fois par semaine."}
+      </p>
       <label>Photo de profil</label>
       <input type="file" id="settings-photo" accept="image/*" class="hidden">
       <button class="btn blue" id="settings-photo-btn">Changer la photo de profil</button>
@@ -932,7 +961,9 @@ function openSettingsModal() {
   };
   $('#settings-save').onclick = async () => {
     try {
-      state = await api('/api/profile', { method: 'PUT', body: { displayName: $('#settings-display').value } });
+      state = await api('/api/profile', { method: 'PUT', body: {
+        displayName: $('#settings-display').value,
+        username: $('#settings-username').value } });
       closeModal(); render();
     } catch (ex) {
       const el = $('#settings-notice'); el.textContent = ex.message; el.className = 'notice err';
