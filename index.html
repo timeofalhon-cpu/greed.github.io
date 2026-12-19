@@ -155,10 +155,59 @@
   .profile-preview { display: flex; align-items: center; gap: 14px; }
   .profile-preview .avatar { width: 72px; height: 72px; font-size: 26px; }
 
+  .mobile-only { display: none; }
+  .mobile-back { display: none; }
   @media (max-width: 900px) { #right { display: none; } }
-  @media (max-width: 640px) {
-    #sidebar { width: 190px; }
-    #topbar { height: auto; padding: 10px; }
+
+  /* --- Version téléphone, façon application mobile Discord ---
+     La version PC (au-dessus de 700px) ne change pas. Sur téléphone,
+     on affiche soit la liste (serveurs + messages), soit le contenu
+     (discussion / onglet Amis) en plein écran, avec un bouton retour. */
+  @media (max-width: 700px) {
+    #rail { width: 60px; padding: 10px 0; }
+    .rail-btn { width: 44px; height: 44px; font-size: 16px; }
+    .rail-btn.add { font-size: 24px; }
+    #app[data-pane="list"] #main { display: none; }
+    #app[data-pane="content"] #sidebar,
+    #app[data-pane="content"] #rail { display: none; }
+    #sidebar { flex: 1; width: auto; min-width: 0; }
+    #sidebar .search { padding: 10px 16px; box-shadow: none; }
+    #sidebar .search input { border-radius: 10px; padding: 11px 12px; font-size: 15px; }
+    #sidebar nav { padding: 4px 10px 12px; }
+    .mobile-only { display: block; }
+    .mobile-head { padding: 16px 16px 4px; }
+    .mobile-head h1 { font-size: 28px; color: #fff; }
+    .mobile-actions { display: flex; gap: 8px; margin-top: 14px; }
+    .mobile-actions button { background: #383a40; border-radius: 10px; padding: 11px 14px;
+                             font-weight: 600; color: #dbdee1; }
+    .mobile-actions .grow { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; }
+    .mobile-actions .plus { background: #5865f2; color: #fff; font-size: 18px; line-height: 1; }
+    .mobile-tabs { display: flex; gap: 6px; padding: 12px 16px 4px; overflow-x: auto; }
+    .mobile-tabs .tab { flex: none; padding: 7px 12px; border-radius: 8px; }
+    .nav-item { padding: 11px 10px; border-radius: 10px; font-size: 16px; }
+    .nav-item .avatar.small { width: 42px; height: 42px; font-size: 16px; }
+    .section-title { padding: 18px 10px 6px; }
+    .channel { padding: 11px 10px; font-size: 16px; border-radius: 10px; }
+    .voice-member { padding: 5px 10px 5px 34px; font-size: 15px; }
+    #profile-bar { padding: 10px 12px; }
+    #profile-bar .who b { font-size: 15px; }
+    #main { min-width: 0; }
+    #topbar { height: auto; min-height: 56px; padding: 10px 12px; gap: 8px;
+              flex-wrap: nowrap; overflow-x: auto; }
+    #topbar .title { flex: none; font-size: 17px; }
+    #topbar .tab { flex: none; padding: 7px 12px; border-radius: 8px; }
+    .mobile-back { display: inline-flex; align-items: center; justify-content: center;
+                   font-size: 28px; line-height: 1; color: #dbdee1; padding: 2px 8px 6px 2px; flex: none; }
+    #center { padding: 16px 14px; }
+    .friend-row { padding: 12px 6px; }
+    .friend-row .who b { font-size: 16px; }
+    #messages { padding: 16px 12px; }
+    .msg { gap: 10px; }
+    #composer { padding: 0 12px 16px; }
+    #composer input { border-radius: 12px; }
+    .auth-card { padding: 26px 20px; }
+    .add-friend .row { flex-direction: column; }
+    .add-friend .row button { padding: 12px; }
   }
 </style>
 </head>
@@ -223,6 +272,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
 
 let state = null;              // état renvoyé par le serveur
 let view = { kind: 'friends', tab: 'online' }; // friends | dm | server
+let mobilePane = 'list'; // téléphone : 'list' (messages) ou 'content' (discussion)
 let muted = false, deafened = false, voiceWhere = null;
 
 /* Version GitHub Pages : pas de serveur, les comptes, amis, serveurs et
@@ -483,6 +533,9 @@ function currentServer() {
 function render() {
   if (!state) return;
   if (view.kind === 'server' && !currentServer()) view = { kind: 'friends', tab: 'online' };
+  $('#app').dataset.pane = mobilePane;
+  $('#search').placeholder = window.matchMedia('(max-width: 700px)').matches
+    ? 'Rechercher' : 'Recherche ou lance une conversation';
   renderRail(); renderSidebar(); renderProfileBar(); renderTopbar(); renderCenter(); renderRight(); renderVoicePanel();
 }
 
@@ -495,12 +548,13 @@ function renderRail() {
       <button class="rail-btn ${view.kind === 'server' && view.serverId === s.id ? 'active' : ''}"
               data-server="${s.id}" title="${esc(s.name)}">${esc(s.name.trim().charAt(0).toUpperCase())}</button>`).join('')}
     <button class="rail-btn add" id="rail-add" title="Créer ou rejoindre un serveur">+</button>`;
-  $('#rail-home').onclick = () => { view = { kind: 'friends', tab: 'online' }; render(); };
+  $('#rail-home').onclick = () => { view = { kind: 'friends', tab: 'online' }; mobilePane = 'list'; render(); };
   rail.querySelectorAll('[data-server]').forEach((b) => {
     b.onclick = () => {
       const srv = state.servers.find((s) => s.id === b.dataset.server);
       const firstText = srv.channels.find((c) => c.type === 'text');
       view = { kind: 'server', serverId: srv.id, channelId: firstText && firstText.id };
+      mobilePane = 'list';
       render(); loadMessages();
     };
   });
@@ -512,13 +566,34 @@ function renderSidebar() {
   const srv = currentServer();
   if (!srv) {
     nav.innerHTML = `
+      <div class="mobile-only mobile-head">
+        <h1>Messages</h1>
+        <div class="mobile-actions">
+          <button id="mobile-pending" title="En attente">✉️${state.pendingIncoming.length ? ' ' + state.pendingIncoming.length : ''}</button>
+          <button class="grow" id="mobile-add-friend">👤+ Ajouter des amis</button>
+          <button class="plus" id="mobile-create-server" title="Créer un serveur">+</button>
+        </div>
+      </div>
+      <div class="mobile-only mobile-tabs">
+        ${[['online', 'En ligne'], ['all', 'Tous'], ['pending', 'En attente'], ['add', 'Ajouter']].map(([key, label]) =>
+          `<button class="tab ${key === 'add' ? 'add' : ''} ${view.kind === 'friends' && view.tab === key ? 'active' : ''}" data-mobile-tab="${key}">${label}</button>`).join('')}
+      </div>
       <button class="nav-item ${view.kind === 'friends' ? 'active' : ''}" id="nav-friends">👥 Amis</button>
       <div class="section-title"><span>Messages privés</span></div>
       ${state.friends.map((f) => `
         <button class="nav-item ${view.kind === 'dm' && view.userId === f.id ? 'active' : ''}" data-dm="${f.id}">
           ${avatarHtml(f, true, true)}<span>${esc(f.displayName)}</span>
         </button>`).join('') || '<p class="empty" style="padding:8px">Aucun ami pour le moment.</p>'}`;
-    $('#nav-friends').onclick = () => { view = { kind: 'friends', tab: 'online' }; render(); };
+    $('#nav-friends').onclick = () => { view = { kind: 'friends', tab: 'online' }; mobilePane = 'content'; render(); };
+    nav.querySelectorAll('[data-mobile-tab]').forEach((b) => {
+      b.onclick = () => { view = { kind: 'friends', tab: b.dataset.mobileTab }; mobilePane = 'content'; render(); };
+    });
+    const mobileAdd = $('#mobile-add-friend');
+    if (mobileAdd) mobileAdd.onclick = () => { view = { kind: 'friends', tab: 'add' }; mobilePane = 'content'; render(); };
+    const mobilePending = $('#mobile-pending');
+    if (mobilePending) mobilePending.onclick = () => { view = { kind: 'friends', tab: 'pending' }; mobilePane = 'content'; render(); };
+    const mobileCreate = $('#mobile-create-server');
+    if (mobileCreate) mobileCreate.onclick = openServerModal;
     nav.querySelectorAll('[data-dm]').forEach((b) => { b.onclick = () => openDm(b.dataset.dm); });
     return;
   }
@@ -545,7 +620,7 @@ function renderSidebar() {
     setTimeout(render, 1200);
   };
   nav.querySelectorAll('[data-channel]').forEach((b) => {
-    b.onclick = () => { view.channelId = b.dataset.channel; render(); loadMessages(); };
+    b.onclick = () => { view.channelId = b.dataset.channel; mobilePane = 'content'; render(); loadMessages(); };
   });
   nav.querySelectorAll('[data-voice]').forEach((b) => {
     b.onclick = () => joinVoice(srv.id, b.dataset.voice);
@@ -571,20 +646,22 @@ function renderTopbar() {
   const bar = $('#topbar');
   if (view.kind === 'friends') {
     const tabs = [['online', 'En ligne'], ['all', 'Tous'], ['pending', 'En attente'], ['add', 'Ajouter']];
-    bar.innerHTML = `<span class="title">👥 Amis</span>` + tabs.map(([key, label]) =>
+    bar.innerHTML = `<button class="mobile-back" id="mobile-back" title="Retour">‹</button><span class="title">👥 Amis</span>` + tabs.map(([key, label]) =>
       `<button class="tab ${key === 'add' ? 'add' : ''} ${view.tab === key ? 'active' : ''}" data-tab="${key}">${label}${
         key === 'pending' && state.pendingIncoming.length ? ` (${state.pendingIncoming.length})` : ''}</button>`).join('');
     bar.querySelectorAll('[data-tab]').forEach((b) => {
-      b.onclick = () => { view.tab = b.dataset.tab; render(); };
+      b.onclick = () => { view.tab = b.dataset.tab; mobilePane = 'content'; render(); };
     });
   } else if (view.kind === 'dm') {
     const friend = state.friends.find((f) => f.id === view.userId);
-    bar.innerHTML = `<span class="title">@ ${esc(friend ? friend.displayName : '')}</span>`;
+    bar.innerHTML = `<button class="mobile-back" id="mobile-back" title="Retour">‹</button><span class="title">@ ${esc(friend ? friend.displayName : '')}</span>`;
   } else {
     const srv = currentServer();
     const channel = srv && srv.channels.find((c) => c.id === view.channelId);
-    bar.innerHTML = `<span class="title"><span style="color:#80848e">#</span> ${esc(channel ? channel.name : '')}</span>`;
+    bar.innerHTML = `<button class="mobile-back" id="mobile-back" title="Retour">‹</button><span class="title"><span style="color:#80848e">#</span> ${esc(channel ? channel.name : '')}</span>`;
   }
+  const back = $('#mobile-back');
+  if (back) back.onclick = () => { mobilePane = 'list'; render(); };
 }
 
 function friendRow(f, actions = '') {
@@ -677,6 +754,7 @@ function renderRight() {
 /* ---------------- Messages ---------------- */
 function openDm(userId) {
   view = { kind: 'dm', userId };
+  mobilePane = 'content';
   render(); loadMessages();
 }
 function messagesUrl() {
@@ -791,7 +869,7 @@ function openServerModal() {
       state = data;
       const srv = state.servers.find((s) => s.id === data.createdServerId);
       view = { kind: 'server', serverId: srv.id, channelId: srv.channels.find((c) => c.type === 'text').id };
-      closeModal(); render(); loadMessages();
+      mobilePane = 'list'; closeModal(); render(); loadMessages();
     } catch (ex) { showError(ex.message); }
   };
   $('#join-server').onclick = async () => {
@@ -800,7 +878,7 @@ function openServerModal() {
       state = data;
       const srv = state.servers.find((s) => s.id === data.joinedServerId);
       view = { kind: 'server', serverId: srv.id, channelId: srv.channels.find((c) => c.type === 'text').id };
-      closeModal(); render(); loadMessages();
+      mobilePane = 'list'; closeModal(); render(); loadMessages();
     } catch (ex) { showError(ex.message); }
   };
 }
